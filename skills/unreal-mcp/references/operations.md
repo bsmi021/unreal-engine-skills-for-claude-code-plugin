@@ -13,19 +13,32 @@ Run these from the Unreal Editor console (`~`).
 | `ModelContextProtocol.RefreshTools`                  | Re-register every toolset. Run this after the user enables a new toolset plugin.                         |
 | `ModelContextProtocol.GenerateClientConfig <client>` | Regenerate the per-client config file. Args: `ClaudeCode`, `Cursor`, `VSCode`, `Gemini`, `Codex`, `All`. |
 
+With the server running you can run these yourself through `ConsoleToolset.ConsoleToolset.RunConsoleCommand(command)`, for example after the user enables a toolset plugin. `StopServer` ends your own connection; ask first.
+
 ## Tool-search mode
 
 `tools/list` has two modes, controlled by the `bEnableToolSearch` UPROPERTY on `UModelContextProtocolSettings` (default `true`):
 
-- **`True`** (default): `tools/list` returns only `list_toolsets`, `describe_toolset`, `call_tool`. Toolset tools are dispatched server-side through `call_tool` and stay out of the prompt; the catalog never changes mid-session, so the prompt cache stays warm.
+- **`True`** (default): `tools/list` returns only `list_toolsets`, `describe_toolsets`, `describe_tools`, `call_tool`. Toolset tools are dispatched server-side through `call_tool` and stay out of the prompt; the catalog never changes mid-session, so the prompt cache stays warm.
 - **`False`**: every toolset tool is registered as a native MCP tool at startup, schemas visible upfront. Used by the hash-mapping commandlet.
 
 Override in the same `.ini` used for `bAutoStartServer`:
 
 ```ini
-[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
+[/Script/ModelContextProtocol.ModelContextProtocolSettings]
 bEnableToolSearch=False
 ```
+
+## Other settings
+
+Same section, per user:
+
+| Setting | Default | Use it for |
+|---|---|---|
+| `Instructions` | empty | Rules sent to every client at connect. The project-wide version lives in `DefaultGame.ini`; see `setup.md` step 6. |
+| `AdditionalAllowedOrigins` | empty | Extra browser origins besides localhost (`scheme://host[:port]`). Each entry widens the DNS-rebinding surface; leave it empty unless a web client needs it. |
+| `MaximumProtocolVersion` | newest | Pin an older MCP protocol version for a client that can't negotiate the newest one. |
+| `bDumpMediaToDisk` | `False` | Write every image and audio block sent to the client into `Saved/ModelContextProtocol/`. The files are never cleaned up. |
 
 ## Proxy recovery
 
@@ -44,7 +57,7 @@ If calls still fail, check the editor's MCP startup log, the configured endpoint
 With several editors running, confirm which one answers before making changes.
 
 - Recent engine builds include instance metadata in the `initialize` result, and in `server/discover` on protocol `2026-07-28`, under `_meta["com.epicgames.unrealengine/instance"]`: `processId`, `engineVersion`, `engineBranch`, `engineChangelist`, `projectName`, `engineDirectory`, `projectDirectory`, `projectFile`. Probe the configured endpoint and compare `projectDirectory` or `engineDirectory` with the workspace you expect.
-- That checks the port, not your session: a client that loaded an older configuration can still reach a different editor. If `execute_python` is available, run `import os; print(os.getpid())` once and compare it with `processId`.
+- That checks the port, not your session: a client that loaded an older configuration can still reach a different editor. Run `import os; os.getpid()` through `execute_python` once and compare the result with `processId`.
 - Without the metadata, find the process that owns the configured port and check its executable path.
 
 ## Troubleshooting matrix
@@ -53,7 +66,7 @@ With several editors running, confirm which one answers before making changes.
 |-------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Unreal tools are missing, or `list_toolsets` errors | Check for both `unreal-mcp` and `unreal-mcp-proxy` in the client configuration. Check the editor's MCP startup log and configured endpoint. For a proxy connection, follow **Proxy recovery** above before concluding that the editor is stopped. |
 | Editor logs "Failed to listen on port"                | Another process holds the default port. Change `ServerPortNumber` in the per-user `EditorPerProjectUserSettings.ini` (see `setup.md`), or pass `-ModelContextProtocolPort=<port>` on the next launch; restart the editor, and re-run `ModelContextProtocol.GenerateClientConfig ClaudeCode` to refresh `.mcp.json`. With several editors, give each workspace its own port (`setup.md` step 5). |
-| A toolset you expect (e.g. `NiagaraTools`) is missing | Run `ModelContextProtocol.RefreshTools`. If still missing, the toolset's plugin may not be enabled in the `.uproject`. Check there.                                                                                                                                                                                 |
-| Tool calls hang or return errors                      | Editor may be busy compiling, loading a level, or in PIE. Wait and retry. For long compiles, prefer `LiveCodingToolset.CompileLiveCoding`. It returns when the compile actually finishes.                                                                                                                           |
-| `AIAssistantToolset.GetDockedContext` returns empty   | The Claude Code tab must be docked inside an asset editor (Blueprint, Material, etc.) to provide docked context. If undocked, that tool has nothing to report.                                                                                                                                                      |
+| A toolset you expect (e.g. Niagara) is missing | Run `ModelContextProtocol.RefreshTools`. If still missing, the toolset's plugin may not be enabled in the `.uproject`. Check there.                                                                                                                                                                                 |
+| Tool calls hang or return errors                      | Editor may be busy compiling, loading a level, or in PIE. Wait and retry. For long compiles, prefer `LiveCodingToolset.LiveCodingToolset.CompileLiveCoding`. It returns when the compile actually finishes.                                                                                                                           |
+| `AIAssistantEditor.AIAssistantToolset.GetDockedContext` returns empty | The Claude Code tab must be docked inside an asset editor (Blueprint, Material, etc.) to provide docked context. If undocked, that tool has nothing to report.                                                                                                                                                      |
 | Concurrent tool calls produce conflicting results     | MCP accepts concurrent requests and handles dispatch synchronization. Serialize dependent calls and mutations that affect the same state. Use parallel calls only for independent work when the tools support safe overlap.                                                                                         |

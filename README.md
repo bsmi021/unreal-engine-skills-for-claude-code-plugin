@@ -1,12 +1,18 @@
 # Unreal Engine Skills for Claude Code
 
-Control Unreal Editor directly from Claude Code via MCP. Hundreds of tools exposed via Unreal's ToolsetRegistry across 30+ toolsets: actors, blueprints, materials, Niagara, Control Rigs, Sequencer, State Trees, widgets, Gameplay Ability System, automation testing, and more.
+Control Unreal Editor 5.9 directly from Claude Code via MCP. Every tool registered with Unreal's ToolsetRegistry: actors, Blueprints, materials, Niagara, MetaSound, PCG, Control Rigs, Sequencer, State Trees, widgets, Gameplay Ability System, automation testing, Python, and more.
 
 ## Contents
 
 ### Skills
 
 - **`unreal-mcp`** (`skills/unreal-mcp`) - instructions and workflows for driving the Unreal Editor via MCP.
+- **`create-toolset`** (`skills/create-toolset`) - authoring new AI-callable toolsets in C++ or Python.
+- **`unreal-skill`** (`skills/unreal-skill`) - authoring Unreal Agent Skills that the in-editor agent loads.
+
+### Scripts
+
+- **`scripts/check-catalog.py`** - checks every tool, toolset, parameter and settings name in the docs against a running editor. Run it after an engine upgrade: `python scripts/check-catalog.py http://127.0.0.1:8000/mcp`.
 
 ### Hooks
 
@@ -14,7 +20,7 @@ Control Unreal Editor directly from Claude Code via MCP. Hundreds of tools expos
 
 ## Prerequisites
 
-1. **Unreal Editor** with the **ModelContextProtocol** and **AllToolsets** plugins enabled (`AllToolsets` provides the tools; the server exposes none without it)
+1. **Unreal Engine 5.9** with the **ModelContextProtocol** (on by default) and **AllToolsets** plugins enabled. `AllToolsets` provides most tools. For 5.8 and older, use plugin version 3.x.
 2. **Editor running to execute tools**, with the MCP server started. Run `ModelContextProtocol.StartServer`, or enable `bAutoStartServer` through `skills/unreal-mcp/references/setup.md`. The optional proxy can keep the client connection open while the editor is stopped.
 3. **A bash shell on `PATH`** - required for the `SessionStart` hook (see **Platform Support**)
 
@@ -73,13 +79,13 @@ The default port is **8000** with URL path `/mcp`. If the port is in use, run `M
 
 ### Optional proxy for editor recovery
 
-If your engine build includes `Engine/Plugins/Experimental/ModelContextProtocol/Extras/Proxy`, you can use its `unreal_mcp_proxy` executable.
+Source builds of the engine ship an `unreal_mcp_proxy` executable under `Engine/Plugins/Experimental/ModelContextProtocol/Extras/Proxy/Bin`. The launcher build of 5.9 does not include the binaries.
 
 The proxy keeps the client-facing MCP session open while Unreal is unavailable and reconnects when Unreal starts again. It stores Unreal's native tool catalog as a temporary fallback. Cached tools do not prove that live calls can succeed. Without a cache, it exposes only `unreal_mcp_status` until the client fetches the recovered catalog.
 
 See [proxy setup](skills/unreal-mcp/references/setup.md#4-optional-install-the-proxy) for platform binaries and installation commands. See [proxy recovery](skills/unreal-mcp/references/operations.md#proxy-recovery) for status, cached catalogs, and connection failures.
 
-**Tool search** is enabled by default: the MCP server exposes three meta-tools (`list_toolsets`, `describe_toolset`, `call_tool`) instead of the full tool catalog, so Claude discovers toolsets on demand, the prompt cache stays warm, and discovered tools are callable on the same turn through `call_tool`. Toggle with the `bEnableToolSearch` setting in `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`; when disabled, every tool is registered upfront (path used by the hash-mapping commandlet). The model-facing usage contract lives in `skills/unreal-mcp/SKILL.md`.
+**Tool search** is enabled by default: the MCP server exposes four meta-tools (`list_toolsets`, `describe_toolsets`, `describe_tools`, `call_tool`) instead of the full tool catalog, so Claude discovers toolsets on demand, the prompt cache stays warm, and discovered tools are callable on the same turn through `call_tool`. Toggle with the `bEnableToolSearch` setting in `[/Script/ModelContextProtocol.ModelContextProtocolSettings]`; when disabled, every tool is registered upfront (path used by the hash-mapping commandlet). The model-facing usage contract lives in `skills/unreal-mcp/SKILL.md`.
 
 ## Security
 
@@ -87,9 +93,9 @@ Installing this plugin gives Claude broad, live access to the running Unreal Edi
 
 **Localhost is not a trust boundary.** The MCP server binds to `localhost:8000` with origin validation. Origin validation protects against a browser tab talking to the server, but any process running as the same user on the same machine can connect. Do not run the MCP server on shared or untrusted machines, and do not expose the port outside the loopback interface.
 
-**`ProgrammaticToolset.execute_tool_script` executes arbitrary Python** inside the editor process. That script has full access to every toolset API, the project on disk, the asset database, and editor-privileged functions. Treat every invocation as a privileged operation that can mutate, move, or delete project content, and expect it to succeed without a second confirmation when approvals are disabled.
+**`editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` executes arbitrary, unsandboxed Python** inside the editor process. That script has full access to every toolset API, the project on disk, the asset database, and editor-privileged functions. Treat every invocation as a privileged operation that can mutate, move, or delete project content, and expect it to succeed without a second confirmation when approvals are disabled.
 
-**`--dangerously-skip-permissions` removes the per-tool approval gate.** In that mode Claude can drive the editor and run Python through `execute_tool_script` with no further consent. A bad prompt in that mode can reach into the project and modify a large amount of state before you notice. Prefer not to run Claude Code with `--dangerously-skip-permissions` while this plugin is loaded; if you do, keep the blast radius small (narrow prompts, read-heavy tasks, a throwaway sandbox project).
+**`--dangerously-skip-permissions` removes the per-tool approval gate.** In that mode Claude can drive the editor and run Python through `execute_python` with no further consent. A bad prompt in that mode can reach into the project and modify a large amount of state before you notice. Prefer not to run Claude Code with `--dangerously-skip-permissions` while this plugin is loaded; if you do, keep the blast radius small (narrow prompts, read-heavy tasks, a throwaway sandbox project).
 
 **Source-control hygiene.** MCP tools edit live `UObject` state and can mutate, move, or delete VCS-tracked assets in a single call. Save and commit (or shelve) before any long MCP-driven session so the working copy is recoverable if Claude produces an unexpected result. Review the diff before submitting.
 
@@ -109,4 +115,5 @@ All tools are auto-discovered by Claude Code via MCP. No manual configuration ne
 - **Gameplay** - manage gameplay tags, inspect GAS state, create Game Feature Plugins, edit physics assets
 - **Testing** - discover, run, and inspect C++ automation tests with detailed results
 - **Editor** - screenshots, camera control, actor/asset selection, content browser, log inspection
-- **Scripting** - batch multiple tool calls into a single Python script execution
+- **Scripting** - run Python in the editor and chain tool calls from a script
+- **Agent Skills** - the engine ships skills for PCG, Niagara, MetaSound, Sequencer, UMG, Blueprints, builds and logs; the skill loads the matching one before it starts

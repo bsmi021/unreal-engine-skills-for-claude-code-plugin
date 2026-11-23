@@ -1,6 +1,6 @@
 ---
 name: create-toolset
-description: "Use this skill when authoring or extending an Unreal Engine toolset, a class of static, AI-callable functions registered with `ToolsetRegistry` and exposed through the unreal-mcp server. Trigger when the user wants to add, expose, or register a new tool method, create a new toolset, or extend an existing one such as `BlueprintTools`, `StaticMeshTools`, `ObjectTools`, `LevelTools`, or `MaterialTools`. Concrete triggers: 'add a tool to X', 'expose this via MCP', 'register a function so Claude/the agent can call it', 'wire this into the toolset registry', 'create a new toolset for Y', 'add a Python toolset', 'make this AI-callable'; adding a `static` method to a `*Tools.cpp/.h/.py` file; editing files under a `Toolsets/` folder; designing tool parameters, return types, or struct schemas for a toolset. SKIP for: invoking existing tools at runtime (use unreal-mcp instead), authoring an Agent Skill (use unreal-skill), generic refactors that happen to touch a toolset file but don't add or redesign a tool, or unrelated uses of the word 'toolset'."
+description: "Use this skill when authoring or extending an Unreal Engine toolset, a class of static, AI-callable functions registered with `ToolsetRegistry` and exposed through the unreal-mcp server. Trigger when the user wants to add, expose, or register a new tool method, create a new toolset, or extend an existing one such as the Blueprint, StaticMesh, Object, Level, or Material toolsets (`BlueprintToolsets.BlueprintToolset`, `EditorToolset.StaticMeshToolset`, `EditorToolset.ObjectToolset`). Concrete triggers: 'add a tool to X', 'expose this via MCP', 'register a function so Claude/the agent can call it', 'wire this into the toolset registry', 'create a new toolset for Y', 'add a Python toolset', 'make this AI-callable', 'add AICallable to this function library'; adding a `static` method to a `*Toolset.cpp/.h` or `*Tools.py` file; editing files under a `Toolsets/` folder; designing tool parameters, return types, or struct schemas for a toolset. SKIP for: invoking existing tools at runtime (use unreal-mcp instead), authoring an Agent Skill (use unreal-skill), generic refactors that happen to touch a toolset file but don't add or redesign a tool, or unrelated uses of the word 'toolset'."
 ---
 
 # Create Toolset
@@ -17,23 +17,23 @@ A good toolset is:
 
 **Composable**: Use consistent types for the same kinds of operation across the toolset. If `get_graph()` returns a `Graph`, then `get_graph_nodes()` should accept a `Graph`. Functions should combine naturally to produce more complex results.
 
-**DRY**: No duplication within a toolset, and no duplication across toolsets. `ObjectTools` already provides generic UObject property get/set. Don't reimplement it. If functionality lives elsewhere, call it or point to it.
+**DRY**: No duplication within a toolset, and no duplication across toolsets. `EditorToolset.ObjectToolset` already provides generic UObject property get/set. Don't reimplement it. If functionality lives elsewhere, call it or point to it.
 
 ## Before You Write
 
 Work through these questions in order before touching any code.
 
-**1. Does the functionality already exist?** If the editor is running, call `list_toolsets` via MCP, then `describe_toolset` on anything relevant. If MCP isn't available, search the codebase for folders named `Toolsets` and read the C++ headers or Python toolset files there. If the capability is already exposed, there's nothing to do. Tell the user and point them to the right tool.
+**1. Does the functionality already exist?** If the editor is running, call `list_toolsets` via MCP, then `describe_toolsets` on anything relevant (`describe_tools` for a tool's full schema). If MCP isn't available, search the codebase for folders named `Toolsets` and read the C++ headers or Python toolset files there. If the capability is already exposed, there's nothing to do. Tell the user and point them to the right tool.
 
-**2. Is the request more general than it sounds?** Users often ask for something domain-specific that is actually an instance of a broader pattern. Before looking for a domain toolset, ask whether the capability truly belongs to that domain or whether it applies more widely. For example, a request for "read blueprint asset metadata" sounds like it belongs in `BlueprintTools`, but metadata applies to all assets, so the right place is `AssetTools`. Solving it generically is almost always better than solving it narrowly.
+**2. Is the request more general than it sounds?** Users often ask for something domain-specific that is actually an instance of a broader pattern. Before looking for a domain toolset, ask whether the capability truly belongs to that domain or whether it applies more widely. For example, a request for "read blueprint asset metadata" sounds like it belongs in `BlueprintToolsets.BlueprintToolset`, but metadata applies to all assets, so the right place is `EditorToolset.AssetToolset`. Solving it generically is almost always better than solving it narrowly.
 
-**3. Does a toolset for this domain already exist?** If the functionality is missing but a toolset already covers the same domain (e.g. you're adding a mesh query to `StaticMeshTools`), add to that toolset rather than creating a new one.
+**3. Does a toolset for this domain already exist?** If the functionality is missing but a toolset already covers the same domain (e.g. you're adding a mesh query to `EditorToolset.StaticMeshToolset`), add to that toolset rather than creating a new one.
 
 **4. Does a new toolset need its own plugin?** If you're creating a new toolset and it's closely related to an existing plugin, add it there. If it's a distinct enough domain, it may warrant its own plugin. Ask the user if it isn't obvious.
 
 **5. Choose the implementation language.** This is the user's call, but help them make an informed one. Python is generally preferred: it's faster to iterate and easier to change. Assess both options:
 
-- **Python**: Check what's available in the Python stubs (`<project_root>/Intermediate/PythonStub/unreal.py`; search it, don't read it wholesale). If the file doesn't exist, the user needs to enable **Developer Mode** in **Edit → Project Settings → Plugins → Python** and restart the editor. This is worth doing for any toolset work, so recommend it proactively. If the necessary APIs are all there, Python is the right choice. If most of the functionality is available but something small is missing, flag the gap to the user; a minor engine tweak may still make Python the better option overall.
+- **Python**: Check what's available in the Python stubs (`<project_root>/Intermediate/PythonStub/unreal.py`; search it, don't read it wholesale). With the editor running, `editor_toolset.toolsets.python_scripting.PythonScriptingTools.search_symbols` and `editor_toolset.toolsets.python_scripting.PythonScriptingTools.get_symbol` search the live `unreal` module instead. If the file doesn't exist, the user needs to enable **Developer Mode** in **Edit → Project Settings → Plugins → Python** and restart the editor. This is worth doing for any toolset work, so recommend it proactively. If the necessary APIs are all there, Python is the right choice. If most of the functionality is available but something small is missing, flag the gap to the user; a minor engine tweak may still make Python the better option overall.
 - **C++**: The right choice when Python coverage is thin or non-existent. Most of what you need simply isn't in the stubs.
 
 Summarize what's available in each and let the user decide before writing any code. If the APIs needed aren't available in either language, don't work around it. Stop and tell the user so they can extend the engine. Workarounds create fragile tools that break silently.
@@ -42,7 +42,8 @@ Summarize what's available in each and let the user decide before writing any co
 
 These apply in both C++ and Python:
 
-- **Don't duplicate existing tools.** For example, `ObjectTools` already handles generic UObject property get/set.
+- **Don't duplicate existing tools.** For example, `EditorToolset.ObjectToolset` already handles generic UObject property get/set.
+- **Declare the access mode.** Every tool states whether it only reads (`Read`), changes state within clear limits (`Write`), or could do anything (`Execute`). Agents use it to decide what to run freely and what to confirm. Undeclared tools default to `Execute`, so declare it.
 - **Documentation is required.** Every toolset and every tool call must be documented. See the Documentation section below.
 - **Use real types.** Parameters and return values should be the actual type (`int32`, `FVector`, `TArray<FString>`, a struct, etc.). The ToolsetRegistry handles serialization automatically. Converting to or from a JSON-formatted string inside a tool call is a code smell. A string type should mean it's genuinely a string, not structured data in disguise.
 - **Return values carry data, not status.** Returning normally means success; raising means failure. Never return a boolean, error string, or result wrapper to communicate an error. Raise instead.
@@ -84,9 +85,9 @@ Keep what can't be inferred: units, ranges, non-obvious encodings (e.g. "a singl
 
 ### Structure
 
-- Derive from `UToolsetDefinition` (from `ToolsetRegistry/ToolsetDefinition.h`).
+- Derive from `UToolsetDefinition` (from `ToolsetRegistry/ToolsetDefinition.h`). To expose an existing `UBlueprintFunctionLibrary` or subsystem instead, add `IToolsetProvider` (from `ToolsetCore/ToolsetProvider.h`) to its base list; see **Exposing an existing function library** below.
 - One toolset class per `.h` / `.cpp` file.
-- All AI-callable tools are **static methods** marked with `UFUNCTION(meta = (AICallable))`. The function's doc comment becomes the AI-visible tool description. Write it clearly.
+- All AI-callable tools are **static methods** marked with `UFUNCTION(meta = (AICallable, AIAccessMode = "Read"))` (or `"Write"`, `"Execute"`). The function's doc comment becomes the AI-visible tool description. Write it clearly.
 - Private helpers are static methods without `UFUNCTION(meta = (AICallable))`. Simply omit the macro and they won't be exposed.
 ```cpp
 /**
@@ -119,7 +120,7 @@ public:
      * @param NamePattern Substring to match against thing names.
      * @return Matching things, or an empty array if none are found.
      */
-    UFUNCTION(meta = (AICallable), Category = "MyToolset")
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
     static TArray<UMyThing*> FindThings(const FString& NamePattern);
 
     /**
@@ -127,23 +128,42 @@ public:
      * @param Thing The thing to read state from.
      * @return The thing's current state.
      */
-    UFUNCTION(meta = (AICallable), Category = "MyToolset")
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
     static FMyThingInfo GetThingInfo(UMyThing* Thing);
 
     /**
      * Performs the primary operation on the given thing.
      * @param Thing The thing to perform the operation on.
      */
-    UFUNCTION(meta = (AICallable), Category = "MyToolset")
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "MyToolset")
     static void DoTheThing(UMyThing* Thing);
 };
 ```
+
+### Exposing an existing function library
+
+A `UBlueprintFunctionLibrary` or an editor subsystem can become a toolset without a new class. Add `IToolsetProvider` to its bases, mark the functions to expose with `AICallable` and `AIAccessMode`, and register the class as in **Registration** below. Functions without `AICallable` stay hidden. This is how engine scripting libraries such as Sequencer scripting and source control appear as toolsets.
+
+```cpp
+UCLASS()
+class UMyThingLibrary : public UBlueprintFunctionLibrary, public IToolsetProvider
+{
+    GENERATED_BODY()
+
+public:
+    /** Returns the things in the current level. */
+    UFUNCTION(BlueprintCallable, meta = (AICallable, AIAccessMode = "Read"))
+    static TArray<UMyThing*> GetAllThings();
+};
+```
+
+The toolset's name is `<Module>.<Class>` without the `U` prefix, for example `MyModule.MyThingLibrary`. `IToolsetProvider` can also hide tools or the whole toolset per permission provider (`GetToolsToHide`, `IsToolsetHidden`); read its header before using those.
 
 ### Async Tool Calls
 
 Most tools are synchronous: they run on the game thread and return a value directly. Use async for long-running operations such as capturing a screenshot or waiting for an editor state change.
 
-Async tools return a subclass of `UToolCallAsyncResult` instead of the value directly. Many result types already exist, and new ones can be created by subclassing `UToolCallAsyncResult` for any value type. Check the existing types before creating a new one.
+Async tools return a subclass of `UAsyncFunctionResult` (AsyncFunctionResult module) instead of the value directly. Many result types already exist (`UAsyncFunctionResultString`, `UAsyncFunctionResultJson`, `UToolCallAsyncResultImage`, ...), and new ones can be created by subclassing `UAsyncFunctionResult` for any value type. Check the existing types before creating a new one.
 
 The declaration looks like any other tool, just with an async result return type:
 
@@ -153,7 +173,7 @@ The declaration looks like any other tool, just with an async result return type
  * @param Thing The thing to capture.
  * @return An image of the thing.
  */
-UFUNCTION(meta = (AICallable), Category = "MyToolset")
+UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
 static UToolCallAsyncResultImage* CaptureThingImage(UMyThing* Thing);
 ```
 
@@ -231,14 +251,14 @@ TArray<UMyThing*> UMyToolset::FindThings(const FString& NamePattern)
 
 ### Tests
 
-Before running tests, compile your changes with `LiveCodingToolset.CompileLiveCoding`. It blocks until done and surfaces MSVC diagnostics. Fix any compile errors before proceeding.
+Before running tests, compile your changes with `LiveCodingToolset.LiveCodingToolset.CompileLiveCoding`. It blocks until done and surfaces MSVC diagnostics. Fix any compile errors before proceeding.
 
 Every tool needs test coverage for both the success path and every error path. Write at least one test that confirms the tool does what it says, and a separate test for each condition that raises. Use the `BEGIN_DEFINE_SPEC` / `END_DEFINE_SPEC` pattern. Read existing tests in `Plugins/Experimental/Toolsets` for reference. Place tests near the toolset and follow the convention in the same plugin:
 
 ```cpp
 BEGIN_DEFINE_SPEC(
     FMyToolsetSpec,
-    "AI.MyToolset",
+    "AIAssistant.Toolsets.MyToolset",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 END_DEFINE_SPEC(FMyToolsetSpec)
 
@@ -273,7 +293,8 @@ void FMyToolsetSpec::Define()
 
 - Decorate the class with `@unreal.uclass()` and inherit from `unreal.ToolsetDefinition`.
 - One toolset class per `.py` file.
-- All AI-callable tools use `@toolset_registry.tool_call` followed by `@staticmethod`. The docstring becomes the AI-visible tool description.
+- All AI-callable tools use `@toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)` (or `WRITE`, `EXECUTE`; a bare `@toolset_registry.tool_call` means `EXECUTE`) followed by `@staticmethod`. The docstring becomes the AI-visible tool description.
+- Long-running tools can be `async def`; the decorator exposes them as async tools.
 - Private helpers are `@staticmethod` with a `_`-prefixed name, placed at the end of the class.
 - **Type annotations are mandatory on every parameter and return value.** Schema generation depends on them entirely.
 - **Use standard Python type annotations** (`list[str]`, `dict[str, str]`, etc.) rather than Unreal equivalents like `unreal.Array[str]`. The `@toolset_registry.tool_call` decorator handles the conversion automatically.
@@ -283,7 +304,7 @@ class MyToolset(unreal.ToolsetDefinition):
     """Manages MyThings in the current level. Covers the full lifecycle of these objects:
     querying by name, reading their state, and performing operations on them."""
 
-    @toolset_registry.tool_call
+    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
     @staticmethod
     def find_things(name_pattern: str) -> list[MyThing]:
         """Returns all things whose name matches the given pattern.
@@ -296,7 +317,7 @@ class MyToolset(unreal.ToolsetDefinition):
         """
         ...
 
-    @toolset_registry.tool_call
+    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
     @staticmethod
     def get_thing_info(thing: MyThing) -> MyThingInfo:
         """Returns detailed info about the given thing.
@@ -309,7 +330,7 @@ class MyToolset(unreal.ToolsetDefinition):
         """
         ...
 
-    @toolset_registry.tool_call
+    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.WRITE)
     @staticmethod
     def do_the_thing(thing: MyThing) -> None:
         """Performs the primary operation on the given thing.
@@ -339,7 +360,7 @@ Find the equivalent functions in the plugin you're working in and add your tools
 When a tool cannot complete its work, raise an exception directly:
 
 ```python
-@toolset_registry.tool_call
+@toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
 @staticmethod
 def find_things(name_pattern: str) -> list[MyThing]:
     """Returns things whose name matches the given pattern."""
@@ -387,12 +408,12 @@ Running tests against a live editor instance using `unreal-mcp` is the fastest w
 
 Run tests via MCP:
 
-1. Load `AutomationTestToolset` and call `DiscoverTests`. This is required before any other test tool; skipping it causes empty results.
+1. Call `AutomationTestToolset.AutomationTestToolset.DiscoverTests`. This is required before any other test tool; skipping it causes empty results.
 2. Call `ListTests` filtered to your toolset name to confirm the tests are discovered.
 3. Call `RunTests` with the full test paths.
 4. Poll `GetTestStatus`, then call `GetTestResults` for detailed per-test errors and warnings.
 
-When iterating on Python tests, call `DiscoverTests` with `force_rediscover=true` after reloading so the automation system picks up any added or removed tests.
+When iterating on Python tests, call `AutomationTestToolset.AutomationTestToolset.DiscoverTests(bForceRediscover)` with `bForceRediscover` set to true after reloading so the automation system picks up any added or removed tests.
 
 ### Command Line (no running editor)
 
@@ -401,10 +422,10 @@ When no editor is running, the command line launches a headless editor instance,
 Use `UnrealEditor-Cmd` with `-ExecCmds` to invoke the automation test system directly:
 
 ``` bash
-UnrealEditor-Cmd.exe <Project>.uproject -ExecCmds="Automation RunTests AI.MyToolset;quit" -Unattended -NullRHI
+UnrealEditor-Cmd.exe <Project>.uproject -ExecCmds="Automation RunTests AIAssistant.Toolsets.MyToolset;quit" -Unattended -NullRHI
 ```
 
-Replace `AI.MyToolset` with the test filter matching your toolset's spec name. Check how existing tests in the same plugin are run to confirm the right flags and filter prefix for the project.
+Replace `AIAssistant.Toolsets.MyToolset` with the test filter matching your toolset's spec name. Check how existing tests in the same plugin are run to confirm the right flags and filter prefix for the project.
 
 ## Reviewing Your Work
 

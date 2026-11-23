@@ -1,6 +1,6 @@
 ---
 name: unreal-skill
-description: "Use this skill when creating, editing, or reviewing an Unreal Engine Agent Skill, a named bundle of instructions registered with the unreal-mcp server (distinct from Claude Code's harness skills under `.claude/skills/`). Trigger when the user wants to add or change a skill that the in-editor agent will load. Concrete triggers: 'create a new Agent Skill', 'add a skill for X workflow', 'edit/update this skill', 'review my skill', 'make a Python skill class', 'create a skill UAsset', 'register a skill so Claude picks it up'; writing or editing a `SKILL.md` inside a UE plugin's `Skills/` or `Python/skills/` folder; defining a Python skill class registered with the skill registry; calling `CreateSkill`, `ListSkills`, or `GetSkills` MCP tools; designing a skill's name, description, or instruction body. SKIP for: authoring a toolset (use create-toolset), invoking an existing skill at runtime (use unreal-mcp), editing harness-level Claude Code skills under `.claude/skills/` or `~/.claude/skills/`, or generic uses of the word 'skill'."
+description: "Use this skill when creating, editing, or reviewing an Unreal Engine Agent Skill, a named bundle of instructions registered with the unreal-mcp server (distinct from Claude Code's harness skills under `.claude/skills/`). Trigger when the user wants to add or change a skill that the in-editor agent will load. Concrete triggers: 'create a new Agent Skill', 'add a skill for X workflow', 'edit/update this skill', 'review my skill', 'make a Python skill class', 'create a skill UAsset', 'register a skill so Claude picks it up'; writing or editing a `SKILL.md` inside a UE plugin's `Skills/` or `Python/skills/` folder; defining a Python skill class registered with the skill registry; writing a `SKILL.md` under a project's or plugin's `Skills/` folder; calling `CreateSkill`, `ListSkills`, or `GetSkills` MCP tools; designing a skill's name, description, or instruction body. SKIP for: authoring a toolset (use create-toolset), invoking an existing skill at runtime (use unreal-mcp), editing harness-level Claude Code skills under `.claude/skills/` or `~/.claude/skills/`, or generic uses of the word 'skill'."
 ---
 
 # Unreal Skill
@@ -27,12 +27,13 @@ A good skill is:
 
 Work through these questions before writing anything.
 
-**1. Does the skill already exist?** Call `ListSkills` via MCP to see all registered skills in the project, then `GetSkills` on anything relevant. If the capability is already covered, point the user to the existing skill rather than creating a new one.
+**1. Does the skill already exist?** Call `ToolsetRegistry.AgentSkillToolset.ListSkills` via MCP to see every registered skill (the engine ships dozens), then `ToolsetRegistry.AgentSkillToolset.GetSkills(skillPaths)` on anything relevant. If the capability is already covered, point the user to the existing skill rather than creating a new one. The engine's own skill-authoring skill (`UnrealSkillBestPracticesSkill` in the list) is worth loading alongside this one.
 
-**2. Choose the implementation path.** Two paths exist and the choice depends on where the skill lives:
+**2. Choose the implementation path.** Three paths exist and the choice depends on where the skill lives:
 
 - **Python class**: The right choice when the skill is part of a code plugin. It lives alongside the plugin's Python toolsets, is version-controlled with the plugin, and is registered automatically when the plugin loads.
 - **UAsset**: The right choice when the skill is project-specific and doesn't belong in a plugin. Create it directly in the Content Browser using `CreateSkill` via MCP. No code required.
+- **Markdown `SKILL.md`**: The right choice for a workflow skill kept as a plain file in the project or a plugin, with scripts beside it. See **Markdown Skills** below.
 
 ## Structure
 
@@ -42,7 +43,7 @@ Every Unreal skill has two fields.
 
 **Instructions**: The skill's payload. The actual guidance the agent follows when the skill is active. Apply the principles above: focus on what tools can't teach and cut anything not essential.
 
-The agent discovers and dispatches tools at runtime through the unreal-mcp meta-tools (`list_toolsets`, `describe_toolset`, `call_tool`), so write instructions that assume the agent will find the tools it needs rather than naming a fixed toolset list.
+The agent discovers and dispatches tools at runtime through the unreal-mcp meta-tools (`list_toolsets`, `describe_toolsets`, `describe_tools`, `call_tool`), so write instructions that assume the agent will find the tools it needs rather than naming a fixed toolset list.
 
 ## Python Skills
 
@@ -85,24 +86,58 @@ After editing a Python skill, reload the plugin's package before verifying. The 
 python Engine/Plugins/Experimental/ToolsetRegistry/Content/Python/toolset_registry/tests/reload_remote.py your_plugin
 ```
 
+## Markdown Skills
+
+A Markdown skill is a folder holding a `SKILL.md`: YAML front matter with `name` and `description`, then the instructions. Scripts that only this skill uses go in `scripts/` beside it. Use this path for workflow skills that don't need a UAsset or plugin code, and that should also be readable by agents outside the editor.
+
+```
+<Project>/Skills/my-workflow/SKILL.md
+<Project>/Skills/my-workflow/scripts/check.py
+```
+
+```markdown
+---
+name: my-workflow
+description: Does X in this project. Use when the user asks for X or Y.
+---
+
+# My workflow
+
+Do X before Y, because Z.
+```
+
+The editor finds them on every `ListSkills` call, with no registration or reload:
+
+| Folder | Skill path |
+|---|---|
+| `<Project>/Skills/` | `/Skills/Project/<name>` |
+| `<Plugin>/Skills/` of an enabled plugin | `/Skills/<Plugin>/<name>` |
+| `Engine/Extras/AgentTools/Skills/` | `/Skills/Engine/<name>` |
+
+`GetSkills` returns the body with relative links rewritten to absolute paths, so link scripts and pages relatively. Put a skill about one plugin's features in that plugin's `Skills/` folder; don't create a plugin only to carry a skill.
+
+The engine marks Markdown skill loading as specific to Unreal Engine 5.9. Prefer a UAsset or Python skill when the skill must survive later engine upgrades.
+
 ## UAsset Skills
 
 A UAsset skill is a `UAgentSkill` instance saved as a Content Browser asset. Use this path for project-specific skills that don't belong in a plugin and require no code.
 
 ### Authoring
 
-Use `AgentSkillToolset` via MCP. Start by calling `ListSkills` to see what exists, then either create or update:
+Use `ToolsetRegistry.AgentSkillToolset` via MCP. Start by calling `ListSkills` to see what exists, then either create or update:
 
-**Creating**: Call `CreateSkill` with:
-- `FolderPath`: Content Browser folder, e.g. `/Game/Skills/`
-- `AssetName`: PascalCase name, e.g. `MyWorkflowSkill`
-- `Description`: one or two sentences (see Structure above)
-- `Details`: a `FAgentSkillDetails` with `Instructions`
+Both tools change project content. Call them only after the user asks for or approves the skill.
 
-**Updating**: Call `UpdateSkill` with:
-- `SkillPath`: full path to the skill, e.g. `/Game/Skills/MyWorkflowSkill.MyWorkflowSkill_C`
-- `Description`: revised description
-- `Details`: revised `FAgentSkillDetails`
+**Creating**: Call `ToolsetRegistry.AgentSkillToolset.CreateSkill(folderPath, assetName, description, details)`:
+- `folderPath`: Content Browser folder, e.g. `/Game/Skills/`
+- `assetName`: PascalCase name, e.g. `MyWorkflowSkill`
+- `description`: one or two sentences (see Structure above)
+- `details`: an object with `instructions`
+
+**Updating**: Call `ToolsetRegistry.AgentSkillToolset.UpdateSkill(skillPath, description, details)`:
+- `skillPath`: full path to the skill, e.g. `/Game/Skills/MyWorkflowSkill.MyWorkflowSkill_C`
+- `description`: revised description
+- `details`: revised object with `instructions`
 
 ## Reviewing Your Work
 

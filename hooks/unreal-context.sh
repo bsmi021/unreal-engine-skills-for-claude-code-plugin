@@ -57,6 +57,14 @@ for candidate in "$project_root"/*.uproject; do
   fi
 done
 
+# Engine version the project is associated with, e.g. "5.9" (launcher build) or a
+# GUID (source build). Read with grep/sed to avoid depending on a JSON parser.
+engine_association=""
+if [ -n "$uproject_filename" ]; then
+  engine_association="$(grep -o '"EngineAssociation"[[:space:]]*:[[:space:]]*"[^"]*"' "$project_root/$uproject_filename" \
+    | head -n 1 | sed 's/.*:[[:space:]]*"\([^"]*\)"/\1/')"
+fi
+
 mcp_config_present="false"
 [ -f "$project_root/.mcp.json" ] && mcp_config_present="true"
 
@@ -69,6 +77,16 @@ if [ "$project_type" = "engine" ]; then
 elif [ -n "$uproject_filename" ]; then
   context="$context The project is \`$uproject_filename\`."
 fi
+case "$engine_association" in
+  "") ;;
+  [0-9]*.[0-9]*)
+    context="$context It uses Unreal Engine $engine_association."
+    case "$engine_association" in
+      5.[0-8]|5.[0-8].*|4.*)
+        context="$context This plugin's skills target Unreal Engine 5.9; for older engines use plugin version 3.x." ;;
+    esac ;;
+  *) context="$context It uses a source-built engine (\`$engine_association\`)." ;;
+esac
 context="$context Prefer Unreal Engine conventions (C++/UObject patterns, Slate, UHT reflection) when suggesting code."
 context="$context Use the \`unreal-mcp\` skill for tasks that involve driving the Unreal Editor via MCP."
 if [ "$mcp_config_present" = "true" ]; then

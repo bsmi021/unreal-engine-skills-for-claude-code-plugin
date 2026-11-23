@@ -11,7 +11,7 @@ Walk the user through them in order. Do not skip the user's `.uproject` edit sil
 
 ## 1. Enable the plugins in the `.uproject`
 
-Two plugins are required. `ModelContextProtocol` is the server and transport; `AllToolsets` provides the tools. With only `ModelContextProtocol` enabled the server starts but exposes no tools.
+Two plugins are needed. `ModelContextProtocol` is the server and transport, and is enabled by default from Unreal Engine 5.9. `AllToolsets` enables the toolset plugins (actors, assets, Blueprints, materials, Niagara, PCG, tests, Live Coding, Python, and the rest). Without it the server only exposes the few engine function libraries that register themselves, such as Sequencer scripting and source control.
 
 Open the project's `.uproject` file. In the `Plugins` array, ensure both entries:
 
@@ -41,7 +41,7 @@ To start it automatically on every editor launch, add the snippet below to the p
 This is the file the editor writes when you toggle the setting in Editor Preferences. It is per-user and not source-controlled.
 
 ```ini
-[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
+[/Script/ModelContextProtocol.ModelContextProtocolSettings]
 bAutoStartServer=True
 ```
 
@@ -84,7 +84,7 @@ Adjust the URL if the port or path was overridden in step 2.
 
 Use this option if you want the client session to survive editor shutdown and startup. The editor must still run for live tool calls.
 
-Check whether your engine includes `Engine/Plugins/Experimental/ModelContextProtocol/Extras/Proxy`. If it is absent, keep the direct HTTP setup.
+The proxy ships only in source builds. Check for binaries under `Engine/Plugins/Experimental/ModelContextProtocol/Extras/Proxy/Bin`. The launcher (installed) build of 5.9 has the `Extras/Proxy` folder but no binaries. If they are absent, keep the direct HTTP setup.
 
 Choose the binary for the operating system where the MCP client runs:
 
@@ -131,12 +131,27 @@ Every editor serves MCP on `ServerPortNumber`, 8000 by default. A second editor 
 
 To check which editor answered, see **Identify the editor** in `operations.md`.
 
+## 6. Optional: server instructions
+
+The server sends instructions to every client when it connects. Use them for rules every agent session should follow in this project, such as naming conventions, folders that are off limits, or which skill to load first. Clients reconnect to pick up changes.
+
+- **Project instructions** (shared, source-controlled): `Instructions` in `Config/DefaultGame.ini`, or **Project Settings → Model Context Protocol**:
+
+  ```ini
+  [/Script/ModelContextProtocol.ModelContextProtocolProjectSettings]
+  Instructions=Load the project's Agent Skills before editing levels.
+  ```
+
+- **User instructions** (per user): `Instructions` in the `[/Script/ModelContextProtocol.ModelContextProtocolSettings]` section of `EditorPerProjectUserSettings.ini`, or **Editor Preferences → Model Context Protocol**.
+
+Long rules belong in an Agent Skill (see the `unreal-skill` skill). Keep instructions to a few lines.
+
 ## Verifying
 
 After the editor is running with the plugin enabled and auto-start on:
 
 - The Output Log shows MCP server startup messages.
-- `list_toolsets` (one of the three tool-search meta-tools) returns successfully.
+- `list_toolsets` (one of the four tool-search meta-tools) returns successfully.
 - `/mcp` in Claude Code lists `unreal-mcp`, or `unreal-mcp-proxy` when installed, as connected.
 
 A connected proxy or visible cached tools do not prove that Unreal is reachable. Confirm with a successful read-only Unreal tool call.
