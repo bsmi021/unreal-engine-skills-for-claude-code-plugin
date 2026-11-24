@@ -66,7 +66,7 @@ def unregister_toolsets():
     unreal.ToolsetRegistry.unregister_toolset_class(MyToolset)
 ```
 
-Find the equivalent functions in the plugin you're working in and add your toolset there.
+Find the equivalent functions in the plugin you're working in and add your toolset there. Many engine plugins wrap this in `toolset_registry.registration.Registration([...])`; if yours does, call its `unregister()` on shutdown as well as `register()` on startup, so reloading the plugin doesn't leave stale toolsets behind.
 
 ## Error Handling
 
