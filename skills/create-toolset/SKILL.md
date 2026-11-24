@@ -1,9 +1,14 @@
 ---
 name: create-toolset
 description: "Use this skill when authoring or extending an Unreal Engine toolset: AI-callable functions registered with `ToolsetRegistry` and exposed through the unreal-mcp server. Trigger when the user wants to add, expose, or register a tool, create a new toolset (C++ or Python), extend an existing one such as `EditorToolset.StaticMeshToolset` or `BlueprintToolsets.BlueprintToolset`, or make a function library or subsystem AI-callable. Concrete triggers: 'add a tool to X', 'expose this via MCP', 'make this AI-callable', 'register this so the agent can call it', 'create a toolset for Y', 'add AIAccessMode to these functions'; editing `*Toolset.cpp/.h`, `*Tools.py` or files under a `Toolsets/` folder; designing tool parameters, return types or structs; writing or fixing a toolset's automation tests. SKIP for: calling existing tools at runtime (use unreal-mcp), authoring an Agent Skill (use unreal-skill), refactors that don't add or redesign a tool, or unrelated uses of 'toolset'."
+metadata:
+  author: Thomas Mansencal (Epic Games)
+  tags: [unreal-engine, mcp, toolsets, authoring]
 ---
 
 # Create Toolset
+
+## Purpose
 
 You are authoring or extending an Unreal Engine toolset: a collection of static, AI-callable functions registered with the `ToolsetRegistry` and exposed through the MCP server. The goal is to expand the surface of things Claude can do inside the editor.
 
@@ -19,7 +24,13 @@ A good toolset is:
 
 **DRY**: No duplication within a toolset, and no duplication across toolsets. `EditorToolset.ObjectToolset` already provides generic UObject property get/set. Don't reimplement it. If functionality lives elsewhere, call it or point to it.
 
-## Before You Write
+## Prerequisites
+
+An Unreal Engine 5.9 source or launcher build with the `ToolsetRegistry` plugin. A running editor reachable through `unreal-mcp` lets you check existing tools, compile with Live Coding and run tests; without one, read the engine's `Toolsets` folders and run tests from the command line.
+
+## Usage
+
+### Before You Write
 
 Work through these questions in order before touching any code.
 
@@ -47,8 +58,8 @@ These apply in both C++ and Python:
 - **Documentation is required.** Every toolset and every tool call must be documented. See the Documentation section below.
 - **Use real types.** Parameters and return values should be the actual type (`int32`, `FVector`, `TArray<FString>`, a struct, etc.). The ToolsetRegistry handles serialization automatically. Converting to or from a JSON-formatted string inside a tool call is a code smell. A string type should mean it's genuinely a string, not structured data in disguise.
 - **Return values carry data, not status.** Returning normally means success; raising means failure. Never return a boolean, error string, or result wrapper to communicate an error. Raise instead.
-- **Tool methods are static by default.** No instance state. The exception is a provider that dispatches to a live object (see **Exposing an existing function library**); the rest of these rules still apply to it.
-- **Tests are mandatory.** Every tool must have test coverage. See the Testing section below.
+- **Tool methods are static by default.** No instance state. The exception is a provider that dispatches to a live object (see **Exposing an existing function library** in `references/cpp-toolsets.md`); the rest of these rules still apply to it.
+- **Tests are mandatory.** Every tool must have test coverage. See **Testing Your Work** below and the test pattern in the language reference.
 
 ## Documentation
 
@@ -81,327 +92,12 @@ Keep what can't be inferred: units, ranges, non-obvious encodings (e.g. "a singl
 
 **Structs**: Document the struct itself (what it represents and when it's used) and every field (meaning and units where applicable). UPROPERTY metadata such as `ClampMin` and `ClampMax` is extracted automatically and included in the schema. Use it rather than restating constraints in the doc comment.
 
-## C++ Specifics
+## Language Specifics
 
-### Structure
+Once the language is chosen, read the matching reference before writing code. Each one has the class layout, registration, error handling and test pattern for UE 5.9, and the details matter (for example, how an error raised in a direct C++ call is captured in a test):
 
-- Derive from `UToolsetDefinition` (from `ToolsetRegistry/ToolsetDefinition.h`). To expose an existing `UBlueprintFunctionLibrary` or subsystem instead, add `IToolsetProvider` (from `ToolsetCore/ToolsetProvider.h`) to its base list; see **Exposing an existing function library** below.
-- One toolset class per `.h` / `.cpp` file.
-- All AI-callable tools are **static methods** marked with `UFUNCTION(meta = (AICallable, AIAccessMode = "Read"))` (or `"Write"`, `"Execute"`). The function's doc comment becomes the AI-visible tool description. Write it clearly.
-- Private helpers are static methods without `UFUNCTION(meta = (AICallable))`. Simply omit the macro and they won't be exposed.
-```cpp
-/**
- * Snapshot of a MyThing's current state, returned by GetThingInfo.
- */
-USTRUCT(BlueprintType)
-struct FMyThingInfo
-{
-    GENERATED_BODY()
-
-    /** How thing-like this thing is. */
-    UPROPERTY(meta=(ClampMin="0.0", ClampMax="1.0")) float Thinginess;
-
-    /** Things that belong to this thing. */
-    UPROPERTY() TArray<UMyThing*> SubThings;
-};
-
-/**
- * Manages MyThings in the current level. Covers the full lifecycle of these objects:
- * querying by name, reading their state, and performing operations on them.
- */
-UCLASS(BlueprintType, MinimalAPI)
-class UMyToolset : public UToolsetDefinition
-{
-    GENERATED_BODY()
-
-public:
-    /**
-     * Returns all things whose name matches the given pattern.
-     * @param NamePattern Substring to match against thing names.
-     * @return Matching things, or an empty array if none are found.
-     */
-    UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
-    static TArray<UMyThing*> FindThings(const FString& NamePattern);
-
-    /**
-     * Returns detailed info about the given thing.
-     * @param Thing The thing to read state from.
-     * @return The thing's current state.
-     */
-    UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
-    static FMyThingInfo GetThingInfo(UMyThing* Thing);
-
-    /**
-     * Performs the primary operation on the given thing.
-     * @param Thing The thing to perform the operation on.
-     */
-    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "MyToolset")
-    static void DoTheThing(UMyThing* Thing);
-};
-```
-
-### Exposing an existing function library
-
-A `UBlueprintFunctionLibrary` or an editor subsystem can become a toolset without a new class. Add `IToolsetProvider` to its bases, mark the functions to expose with `AICallable` and `AIAccessMode`, and register the class as in **Registration** below. Functions without `AICallable` stay hidden. This is how engine scripting libraries such as Sequencer scripting and source control appear as toolsets.
-
-```cpp
-UCLASS()
-class UMyThingLibrary : public UBlueprintFunctionLibrary, public IToolsetProvider
-{
-    GENERATED_BODY()
-
-public:
-    /** Returns the things in the current level. */
-    UFUNCTION(BlueprintCallable, meta = (AICallable, AIAccessMode = "Read"))
-    static TArray<UMyThing*> GetAllThings();
-};
-```
-
-The toolset's name is `<Module>.<Class>` without the `U` prefix, for example `MyModule.MyThingLibrary`. `IToolsetProvider` can also hide tools or the whole toolset per permission provider (`GetToolsToHide`, `IsToolsetHidden`), and can dispatch tools to a live object instead of the class default (`UsesInstanceDispatch`, `ResolveToolDispatchTarget`), which suits a subsystem. Read its header before using those.
-
-Exposing an existing class doesn't relax the rest of this skill. Each tool still validates its inputs and the state it depends on (no PIE session, missing subsystem) and raises its own clear error, and each of those errors gets a test. Don't rely on the registry's generic dispatch failure as the tool's error message.
-
-### Async Tool Calls
-
-Most tools are synchronous: they run on the game thread and return a value directly. Use async for long-running operations such as capturing a screenshot or waiting for an editor state change.
-
-Async tools return a subclass of `UAsyncFunctionResult` (AsyncFunctionResult module) instead of the value directly. Many result types already exist (`UAsyncFunctionResultString`, `UAsyncFunctionResultJson`, `UToolCallAsyncResultImage`, ...), and new ones can be created by subclassing `UAsyncFunctionResult` for any value type. Check the existing types before creating a new one.
-
-The declaration looks like any other tool, just with an async result return type:
-
-```cpp
-/**
- * Renders an image of the given thing.
- * @param Thing The thing to capture.
- * @return An image of the thing.
- */
-UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "MyToolset")
-static UToolCallAsyncResultImage* CaptureThingImage(UMyThing* Thing);
-```
-
-Unlike synchronous tools, success and failure are both communicated through the result object. Call `SetValue()` on success and `SetError()` on failure.
-
-```cpp
-UToolCallAsyncResultImage* UMyToolset::CaptureThingImage(UMyThing* Thing)
-{
-    UToolCallAsyncResultImage* Result = NewObject<UToolCallAsyncResultImage>();
-
-    if (!IsRenderingEnabled())
-    {
-        Result->SetError(TEXT("Rendering is not enabled."));
-        return Result;
-    }
-
-    // Initiate the capture; call Result->SetValue(image) on completion.
-    return Result;
-}
-```
-
-The right implementation approach depends on the system being exercised. Look at existing toolsets for real examples before writing any code.
-
-### Registration
-
-Toolsets can be registered and unregistered dynamically at any time. A common pattern is to do it in module startup and shutdown:
-
-```cpp
-class FMyToolsetModule : public IModuleInterface
-{
-    void StartupModule()
-    {
-        UToolsetRegistry::RegisterToolsetClass(UMyToolset::StaticClass());
-    }
-
-    void ShutdownModule()
-    {
-        UToolsetRegistry::UnregisterToolsetClass(UMyToolset::StaticClass());
-    }
-};
-```
-
-Check nearby toolsets in the same plugin to see what pattern is used there.
-
-### Custom Type-to-JSON Converters
-
-The ToolsetRegistry automatically converts all Unreal types to and from JSON. You rarely need to think about serialization. JSON converters let you take extra control over how a specific type is represented, typically to produce a cleaner or more AI-friendly schema than the default.
-
-This is an advanced feature and should only be used reactively, when there is a clear need for it, not just because it might be helpful.
-
-Several types already have built-in custom converters. For example:
-
-- **`FToolsetColorConverter`**: unifies `FColor` and `FLinearColor` into a single color representation so the AI doesn't need to know about the byte vs. float distinction.
-- **`FToolsetReferenceConverter`**: converts all UObject\* and UClass\* properties to typed soft path objects rather than the raw strings you'd otherwise get.
-- **`FToolsetTransformConverter`**: exposes `FTransform` location, rotation, and scale as optional fields, which is much more ergonomic than requiring all three components every time.
-
-When you need custom serialization for a type not already covered, subclass `FToolsetJsonConverter` (from `ToolsetRegistry/ToolsetJsonConverter.h`) and register it alongside your toolset. Read one of the existing converters in the ToolsetRegistry plugin source before writing your own. The interface has several moving parts and the existing implementations are the best guide.
-
-### Error Handling
-
-When a tool cannot complete its work (invalid input, missing asset, precondition not met), raise a script error and return immediately with a null or default value:
-
-```cpp
-TArray<UMyThing*> UMyToolset::FindThings(const FString& NamePattern)
-{
-    if (NamePattern.IsEmpty())
-    {
-        UKismetSystemLibrary::RaiseScriptError(TEXT("NamePattern must not be empty."));
-        return {};
-    }
-}
-```
-
-### Tests
-
-Before running tests, compile your changes with `LiveCodingToolset.LiveCodingToolset.CompileLiveCoding`. It blocks until done and surfaces MSVC diagnostics. Fix any compile errors before proceeding.
-
-Every tool needs test coverage for both the success path and every error path. Write at least one test that confirms the tool does what it says, and a separate test for each condition that raises. Use the `BEGIN_DEFINE_SPEC` / `END_DEFINE_SPEC` pattern.
-
-`RaiseScriptError` only reports when a script stack frame exists. The registry sets one up when it dispatches a tool, but a test that calls the C++ function directly has none, so the error is silently dropped and `AddExpectedError` never sees it. Call the tool inside `UE::ToolsetRegistry::FToolCallExceptionHandler::CaptureErrorsIn` (`ToolsetRegistry/ToolCallExceptionHandler.h`) and check `GetException()`, as the engine's toolset tests do. Read existing tests in `Plugins/Experimental/Toolsets` for reference. Place tests near the toolset and follow the convention in the same plugin:
-
-```cpp
-BEGIN_DEFINE_SPEC(
-    FMyToolsetSpec,
-    "AIAssistant.Toolsets.MyToolset",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-END_DEFINE_SPEC(FMyToolsetSpec)
-
-void FMyToolsetSpec::Define()
-{
-    Describe("FindThings", [this]()
-    {
-        It("returns matching things", [this]()
-        {
-            TArray<UMyThing*> Results = UMyToolset::FindThings(TEXT("expected_name"));
-            TestFalse(TEXT("Result is not empty"), Results.IsEmpty());
-        });
-
-        It("returns an empty array when no things match", [this]()
-        {
-            TArray<UMyThing*> Results = UMyToolset::FindThings(TEXT("nonexistent"));
-            TestTrue(TEXT("Result is empty"), Results.IsEmpty());
-        });
-
-        It("raises when the name pattern is empty", [this]()
-        {
-            UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-            Handler.CaptureErrorsIn([]() { UMyToolset::FindThings(TEXT("")); });
-            TestTrue(TEXT("raised"), Handler.GetException().Contains(TEXT("NamePattern must not be empty")));
-        });
-    });
-}
-```
-
-## Python Specifics
-
-### Structure
-
-- Decorate the class with `@unreal.uclass()` and inherit from `unreal.ToolsetDefinition`.
-- One toolset class per `.py` file.
-- All AI-callable tools use `@toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)` (or `WRITE`, `EXECUTE`; a bare `@toolset_registry.tool_call` means `EXECUTE`) followed by `@staticmethod`. The docstring becomes the AI-visible tool description.
-- Long-running tools can be `async def`; the decorator exposes them as async tools.
-- Private helpers are `@staticmethod` with a `_`-prefixed name, placed at the end of the class.
-- **Type annotations are mandatory on every parameter and return value.** Schema generation depends on them entirely.
-- **Use standard Python type annotations** (`list[str]`, `dict[str, str]`, etc.) rather than Unreal equivalents like `unreal.Array[str]`. The `@toolset_registry.tool_call` decorator handles the conversion automatically.
-```python
-@unreal.uclass()
-class MyToolset(unreal.ToolsetDefinition):
-    """Manages MyThings in the current level. Covers the full lifecycle of these objects:
-    querying by name, reading their state, and performing operations on them."""
-
-    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
-    @staticmethod
-    def find_things(name_pattern: str) -> list[MyThing]:
-        """Returns all things whose name matches the given pattern.
-
-        Args:
-            name_pattern: Substring to match against thing names.
-
-        Returns:
-            Matching things, or an empty list if none are found.
-        """
-        ...
-
-    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
-    @staticmethod
-    def get_thing_info(thing: MyThing) -> MyThingInfo:
-        """Returns detailed info about the given thing.
-
-        Args:
-            thing: The thing to read state from.
-
-        Returns:
-            The thing's current state.
-        """
-        ...
-
-    @toolset_registry.tool_call(mode=unreal.ToolAccessMode.WRITE)
-    @staticmethod
-    def do_the_thing(thing: MyThing) -> None:
-        """Performs the primary operation on the given thing.
-
-        Args:
-            thing: The thing to perform the operation on.
-        """
-        ...
-```
-
-### Registration
-
-Registration is never automatic. Add the toolset class to the plugin's registration list and call `unreal.ToolsetRegistry.register_toolset_class` during initialization, typically in an `__init__.py` or `init_unreal.py` alongside other toolsets in the same plugin:
-
-```python
-def register_toolsets():
-    unreal.ToolsetRegistry.register_toolset_class(MyToolset)
-
-def unregister_toolsets():
-    unreal.ToolsetRegistry.unregister_toolset_class(MyToolset)
-```
-
-Find the equivalent functions in the plugin you're working in and add your toolset there.
-
-### Error Handling
-
-When a tool cannot complete its work, raise an exception directly:
-
-```python
-@toolset_registry.tool_call(mode=unreal.ToolAccessMode.READ)
-@staticmethod
-def find_things(name_pattern: str) -> list[MyThing]:
-    """Returns things whose name matches the given pattern."""
-    if not name_pattern:
-        raise ValueError("name_pattern must not be empty.")
-```
-
-### Tests
-
-Every tool needs test coverage for both the success path and every error path. Write at least one test that confirms the tool does what it says, and a separate test for each condition that raises. Read existing tests in `Plugins/Experimental/Toolsets` for reference. Extend `ToolCallTestCase` and use `assertToolRaisesRuntimeError` to test error paths:
-
-```python
-class MyToolsetTestCase(ToolCallTestCase):
-    """Test MyToolset toolset."""
-
-    def test_find_things_returns_matches(self):
-        """Returns matching things when they exist."""
-        results = MyToolset.find_things("expected_name")
-        self.assertGreater(len(results), 0)
-
-    def test_find_things_returns_empty_for_no_match(self):
-        """Returns an empty list when no things match the pattern."""
-        results = MyToolset.find_things("nonexistent")
-        self.assertEqual(results, [])
-
-    def test_find_things_raises_on_empty_pattern(self):
-        """Raises when name_pattern is empty."""
-        with self.assertToolRaisesRuntimeError():
-            MyToolset.find_things("")
-```
-
-Async tools are tested through the registry: make the test case also derive from `unittest.IsolatedAsyncioTestCase`, `await toolset_registry.execute_tool(toolset_name, tool_name, arguments)`, and expect `toolset_registry.ToolsetToolInvocationError` for error paths. An async tool can call another registered tool the same way, which is how to build on an existing tool instead of duplicating it.
-
-Before re-running tests after editing, reload the plugin's package. The editor won't pick up changes otherwise. Enable Remote Execution in **Edit → Project Settings → Plugins → Python → Enable Remote Execution**, then run:
-
-```bash
-python Engine/Plugins/Experimental/ToolsetRegistry/Content/Python/toolset_registry/tests/reload_remote.py your_plugin
-```
+- `references/cpp-toolsets.md`: C++ toolsets, including exposing an existing function library or subsystem.
+- `references/python-toolsets.md`: Python toolsets, including async tools.
 
 ## Testing Your Work
 
@@ -431,6 +127,21 @@ UnrealEditor-Cmd.exe <Project>.uproject -ExecCmds="Automation RunTests AIAssista
 ```
 
 Replace `AIAssistant.Toolsets.MyToolset` with the test filter matching your toolset's spec name. Check how existing tests in the same plugin are run to confirm the right flags and filter prefix for the project.
+
+## Troubleshooting
+
+| Error | Cause | Solution |
+|---|---|---|
+| A tool is missing from `describe_toolsets` | Class not registered, or the function lacks `AICallable` | Register the class and mark the function; run `ModelContextProtocol.RefreshTools`. |
+| A test expects an error that never arrives | The tool was called directly, outside a script frame | Wrap the call in `FToolCallExceptionHandler::CaptureErrorsIn`; see `references/cpp-toolsets.md`. |
+| A tool shows as `execute` when it only reads | No access mode declared | Add `AIAccessMode` in C++ or `mode=` in Python. |
+| A Python edit doesn't take effect | Package not reloaded | Run `reload_remote.py` for the plugin, then rediscover tests. |
+
+## Limitations
+
+- If an API you need isn't exposed to C++ or Python, stop and tell the user; workarounds make fragile tools.
+- Instance dispatch (`UsesInstanceDispatch`) fits subsystems but makes the tool depend on live state; prefer static tools.
+- Compiling and running tests need a working build of the project; this skill can't verify code it can't compile.
 
 ## Reviewing Your Work
 

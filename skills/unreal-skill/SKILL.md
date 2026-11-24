@@ -1,9 +1,14 @@
 ---
 name: unreal-skill
 description: "Use this skill when creating, editing, or reviewing an Unreal Engine Agent Skill: instructions the in-editor agent loads through the unreal-mcp server (not Claude Code's own skills under `.claude/skills/`). Trigger when the user wants to add or change a skill the editor agent will use. Concrete triggers: 'create an Agent Skill', 'add a skill for X workflow', 'edit/review this skill', 'make a Python skill class', 'create a skill UAsset', 'register a skill so the editor agent picks it up', 'write a project skill that overrides an engine skill'; writing a `SKILL.md` under a project's or UE plugin's `Skills/` folder or a Python skill under `Python/skills/`; debugging why `GetSkills` returns stale text; calling `CreateSkill` or `UpdateSkill`; designing a skill's name, description, or instructions. SKIP for: authoring a toolset (use create-toolset), using an existing skill at runtime (use unreal-mcp), Claude Code harness skills, or other uses of the word 'skill'."
+metadata:
+  author: Thomas Mansencal (Epic Games)
+  tags: [unreal-engine, agent-skills, mcp, authoring]
 ---
 
 # Unreal Skill
+
+## Purpose
 
 You are authoring an Unreal Engine Agent Skill: a named, reusable bundle of instructions that packages essential knowledge the agent either doesn't know or needs to pay close attention to. A skill can provide general best practices in a domain, guidance on a specific workflow, or a mix of both.
 
@@ -23,7 +28,13 @@ A good skill is:
 
 **Parsimonious**: Every token costs context. Put them where they matter most and cut anything that isn't essential or evergreen. If a sentence wouldn't be missed, remove it.
 
-## Before You Write
+## Prerequisites
+
+A UE 5.9 editor reachable through the `unreal-mcp` server, to list existing skills and create or update UAsset skills. Python skills also need the plugin's Python package, and reloading needs Python Remote Execution enabled. Markdown skills need only the files.
+
+## Usage
+
+### Before You Write
 
 Work through these questions before writing anything.
 
@@ -35,7 +46,7 @@ Work through these questions before writing anything.
 - **UAsset**: The right choice when the skill is project-specific and doesn't belong in a plugin. Create it directly in the Content Browser using `CreateSkill` via MCP. No code required.
 - **Markdown `SKILL.md`**: The right choice for a workflow skill kept as a plain file in the project or a plugin, with scripts beside it. See **Markdown Skills** below.
 
-## Structure
+### Structure
 
 Every Unreal skill has two fields.
 
@@ -138,6 +149,21 @@ Both tools change project content. Call them only after the user asks for or app
 - `skillPath`: full path to the skill, e.g. `/Game/Skills/MyWorkflowSkill.MyWorkflowSkill_C`
 - `description`: revised description
 - `details`: revised object with `instructions`
+
+## Troubleshooting
+
+| Error | Cause | Solution |
+|---|---|---|
+| `GetSkills` returns old text for a Markdown skill | Another `SKILL.md` resolves to the same key, or you edited a copy outside the scanned roots | Markdown skills are re-read on every call; check the key from `ListSkills` and the file path in the returned instructions. |
+| A Python skill doesn't appear or keeps old text | The package wasn't reloaded, or the module isn't imported from `skills/__init__.py` | Run `reload_remote.py`, then check the import chain from `init_unreal.py`. |
+| `CreateSkill` or `UpdateSkill` rejects arguments | PascalCase or missing fields | Use `folderPath`, `assetName`, `skillPath`, `description` and `details.instructions`, as `describe_tools` shows. |
+| The editor agent ignores the skill | The description doesn't say when it applies | Rewrite the description as a trigger: what the user asks for, then when not to use it. |
+
+## Limitations
+
+- Markdown skill loading is specific to Unreal Engine 5.9; UAsset and Python skills carry across versions.
+- `CreateSkill` and `UpdateSkill` change project content, so call them only after the user approves.
+- A skill can't grant tools: it only guides the agent toward tools the editor already exposes.
 
 ## Reviewing Your Work
 
