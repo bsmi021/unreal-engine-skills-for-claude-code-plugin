@@ -27,7 +27,7 @@ A good skill is:
 
 Work through these questions before writing anything.
 
-**1. Does the skill already exist?** Call `ToolsetRegistry.AgentSkillToolset.ListSkills` via MCP to see every registered skill (the engine ships dozens), then `ToolsetRegistry.AgentSkillToolset.GetSkills(skillPaths)` on anything relevant. If the capability is already covered, point the user to the existing skill rather than creating a new one. The engine's own skill-authoring skill (`UnrealSkillBestPracticesSkill` in the list) is worth loading alongside this one.
+**1. Does the skill already exist?** Call `ToolsetRegistry.AgentSkillToolset.ListSkills` via MCP (through `call_tool`, as the `unreal-mcp` skill describes) to see every registered skill (the engine ships dozens), then `ToolsetRegistry.AgentSkillToolset.GetSkills(skillPaths)` on anything relevant. If the capability is already covered, point the user to the existing skill rather than creating a new one. The engine's own skill-authoring skill (`UnrealSkillBestPracticesSkill` in the list) is worth loading alongside this one.
 
 **2. Choose the implementation path.** Three paths exist and the choice depends on where the skill lives:
 

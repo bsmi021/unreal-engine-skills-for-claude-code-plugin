@@ -74,7 +74,8 @@ class Client:
 
 def doc_files():
     files = [os.path.join(ROOT, d) for d in DOCS]
-    for base, _, names in os.walk(os.path.join(ROOT, "skills")):
+    for base, dirs, names in os.walk(os.path.join(ROOT, "skills")):
+        dirs[:] = [d for d in dirs if not d.endswith("-workspace")]  # skill-creator eval output
         files += [os.path.join(base, n) for n in names if n.endswith(".md")]
     return files
 
@@ -94,7 +95,12 @@ def main():
     if not isinstance(listing, str):
         listing = json.dumps(listing)
     listed = re.findall(r"^- ([^\s:]+):", listing, re.M)
-    described = client.tool("describe_toolsets", {"toolset_names": listed})["toolsets"]
+    if not listed:
+        sys.exit(f"Editor could not answer, nothing checked: {listing[:300]}")
+    described = client.tool("describe_toolsets", {"toolset_names": listed})
+    if not isinstance(described, dict):  # e.g. "Not run: the Unreal Editor is running a slow task"
+        sys.exit(f"Editor could not answer, nothing checked: {described}")
+    described = described["toolsets"]
     toolsets = set(described)
     tools = {t["name"] for ts in described.values() for t in ts["tools"]}
     # First segment of a full name, plus each class name: catches short forms

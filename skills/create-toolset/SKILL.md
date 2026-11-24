@@ -23,7 +23,7 @@ A good toolset is:
 
 Work through these questions in order before touching any code.
 
-**1. Does the functionality already exist?** If the editor is running, call `list_toolsets` via MCP, then `describe_toolsets` on anything relevant (`describe_tools` for a tool's full schema). If MCP isn't available, search the codebase for folders named `Toolsets` and read the C++ headers or Python toolset files there. If the capability is already exposed, there's nothing to do. Tell the user and point them to the right tool.
+**1. Does the functionality already exist?** If the editor is running, call `list_toolsets` via MCP, then `describe_toolsets` on anything relevant (`describe_tools` for a tool's full schema). Toolset tools are not top-level MCP tools: reach them through `call_tool` with `toolset_name` and `tool_name`, as the `unreal-mcp` skill describes. If MCP isn't available, search the codebase for folders named `Toolsets` and read the C++ headers or Python toolset files there. If the capability is already exposed, there's nothing to do. Tell the user and point them to the right tool.
 
 **2. Is the request more general than it sounds?** Users often ask for something domain-specific that is actually an instance of a broader pattern. Before looking for a domain toolset, ask whether the capability truly belongs to that domain or whether it applies more widely. For example, a request for "read blueprint asset metadata" sounds like it belongs in `BlueprintToolsets.BlueprintToolset`, but metadata applies to all assets, so the right place is `EditorToolset.AssetToolset`. Solving it generically is almost always better than solving it narrowly.
 
@@ -47,7 +47,7 @@ These apply in both C++ and Python:
 - **Documentation is required.** Every toolset and every tool call must be documented. See the Documentation section below.
 - **Use real types.** Parameters and return values should be the actual type (`int32`, `FVector`, `TArray<FString>`, a struct, etc.). The ToolsetRegistry handles serialization automatically. Converting to or from a JSON-formatted string inside a tool call is a code smell. A string type should mean it's genuinely a string, not structured data in disguise.
 - **Return values carry data, not status.** Returning normally means success; raising means failure. Never return a boolean, error string, or result wrapper to communicate an error. Raise instead.
-- **All tool methods are static.** No instance state.
+- **Tool methods are static by default.** No instance state. The exception is a provider that dispatches to a live object (see **Exposing an existing function library**); the rest of these rules still apply to it.
 - **Tests are mandatory.** Every tool must have test coverage. See the Testing section below.
 
 ## Documentation
@@ -157,7 +157,9 @@ public:
 };
 ```
 
-The toolset's name is `<Module>.<Class>` without the `U` prefix, for example `MyModule.MyThingLibrary`. `IToolsetProvider` can also hide tools or the whole toolset per permission provider (`GetToolsToHide`, `IsToolsetHidden`); read its header before using those.
+The toolset's name is `<Module>.<Class>` without the `U` prefix, for example `MyModule.MyThingLibrary`. `IToolsetProvider` can also hide tools or the whole toolset per permission provider (`GetToolsToHide`, `IsToolsetHidden`), and can dispatch tools to a live object instead of the class default (`UsesInstanceDispatch`, `ResolveToolDispatchTarget`), which suits a subsystem. Read its header before using those.
+
+Exposing an existing class doesn't relax the rest of this skill. Each tool still validates its inputs and the state it depends on (no PIE session, missing subsystem) and raises its own clear error, and each of those errors gets a test. Don't rely on the registry's generic dispatch failure as the tool's error message.
 
 ### Async Tool Calls
 
@@ -241,9 +243,7 @@ TArray<UMyThing*> UMyToolset::FindThings(const FString& NamePattern)
 {
     if (NamePattern.IsEmpty())
     {
-        UKismetSystemLibrary::RaiseScriptError(
-            EScriptExceptionType::Error,
-            TEXT("NamePattern must not be empty."));
+        UKismetSystemLibrary::RaiseScriptError(TEXT("NamePattern must not be empty."));
         return {};
     }
 }
@@ -253,7 +253,9 @@ TArray<UMyThing*> UMyToolset::FindThings(const FString& NamePattern)
 
 Before running tests, compile your changes with `LiveCodingToolset.LiveCodingToolset.CompileLiveCoding`. It blocks until done and surfaces MSVC diagnostics. Fix any compile errors before proceeding.
 
-Every tool needs test coverage for both the success path and every error path. Write at least one test that confirms the tool does what it says, and a separate test for each condition that raises. Use the `BEGIN_DEFINE_SPEC` / `END_DEFINE_SPEC` pattern. Read existing tests in `Plugins/Experimental/Toolsets` for reference. Place tests near the toolset and follow the convention in the same plugin:
+Every tool needs test coverage for both the success path and every error path. Write at least one test that confirms the tool does what it says, and a separate test for each condition that raises. Use the `BEGIN_DEFINE_SPEC` / `END_DEFINE_SPEC` pattern.
+
+`RaiseScriptError` only reports when a script stack frame exists. The registry sets one up when it dispatches a tool, but a test that calls the C++ function directly has none, so the error is silently dropped and `AddExpectedError` never sees it. Call the tool inside `UE::ToolsetRegistry::FToolCallExceptionHandler::CaptureErrorsIn` (`ToolsetRegistry/ToolCallExceptionHandler.h`) and check `GetException()`, as the engine's toolset tests do. Read existing tests in `Plugins/Experimental/Toolsets` for reference. Place tests near the toolset and follow the convention in the same plugin:
 
 ```cpp
 BEGIN_DEFINE_SPEC(
@@ -280,8 +282,9 @@ void FMyToolsetSpec::Define()
 
         It("raises when the name pattern is empty", [this]()
         {
-            AddExpectedError(TEXT("NamePattern must not be empty"));
-            UMyToolset::FindThings(TEXT(""));
+            UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+            Handler.CaptureErrorsIn([]() { UMyToolset::FindThings(TEXT("")); });
+            TestTrue(TEXT("raised"), Handler.GetException().Contains(TEXT("NamePattern must not be empty")));
         });
     });
 }
@@ -391,6 +394,8 @@ class MyToolsetTestCase(ToolCallTestCase):
         with self.assertToolRaisesRuntimeError():
             MyToolset.find_things("")
 ```
+
+Async tools are tested through the registry: make the test case also derive from `unittest.IsolatedAsyncioTestCase`, `await toolset_registry.execute_tool(toolset_name, tool_name, arguments)`, and expect `toolset_registry.ToolsetToolInvocationError` for error paths. An async tool can call another registered tool the same way, which is how to build on an existing tool instead of duplicating it.
 
 Before re-running tests after editing, reload the plugin's package. The editor won't pick up changes otherwise. Enable Remote Execution in **Edit → Project Settings → Plugins → Python → Enable Remote Execution**, then run:
 
