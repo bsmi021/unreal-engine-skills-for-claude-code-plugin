@@ -68,7 +68,7 @@ Also:
 ### Verify what you changed
 
 - `EditorToolset.UndoHistoryToolset.GetRecentTransactions` lists your recent edits and the objects and properties each one touched.
-- `ConsoleToolset.LogsToolset.GetLogEntries(logCategory, pattern)` reads the Output Log for errors after a change.
+- `Engine.LogSubsystem.GetLogEntries(logCategory, pattern)` reads the Output Log for errors after a change.
 - `EditorToolset.AssetToolset.ValidateAssets(assetPaths)` runs data validation on changed assets.
 - `EditorToolset.EditorAppToolset.CaptureEditorImage` captures the viewport when the result is visual. The scene capture toolset covers views, buffers, and recordings.
 
@@ -119,6 +119,7 @@ A Blueprint's component defaults live on templates, and the path depends on wher
 | `Tool '...' not found` | Dotted `tool_name` sent without `toolset_name` | Split it: full `toolset_name`, bare `tool_name`. |
 | `Invalid arguments` / `unrecognized parameter(s)` | Parameter name guessed or wrong case | Read the schema with `describe_tools` and match it exactly. The error lists the valid names. |
 | `is required by the function input schema` / `needs a default value` | A listed parameter was left out | Send it; use `null` for object references and `""` for strings you don't need. |
+| `is not a valid 8-4-4-4-12 hyphenated GUID` for a parameter you left out | The optional struct's advertised default is invalid (seen on `LevelToolset.GetActorsInFolder`'s `levelInstance`) | Pass that parameter as `null`. |
 | `Unable to import JSON string into CodeBlock property script` | `execute_python` got a string | Send `{"script": {"content": "..."}}`. |
 | `imports must be at the top level of the script` | Import inside a function or block | Move it to the top of the script. |
 | `AttributeError` in a script | Guessed `unreal` API member | Check it with `get_symbol` or `dir()`, then retry. |
