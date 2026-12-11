@@ -30,6 +30,8 @@ The engine and project ship **Agent Skills**: instructions for a domain or workf
 2. If one fits the task, call `ToolsetRegistry.AgentSkillToolset.GetSkills(skillPaths)` with its path and follow it. Paths starting with `/Skills/` are Markdown skills; their instructions give absolute paths to the scripts and pages beside them.
 3. Do this whenever you start unfamiliar work in a project, not just once.
 
+Pass skill paths exactly as `ListSkills` returns them; they also take forms like `/Script/PCGToolset.PCGSkill` and `/PCGToolset/Skills/Skill_PCGGraphGeneration.Skill_PCGGraphGeneration_C`. For PCG graph work, load `Skill_PCGGraphGeneration` first if `ListSkills` shows it. PCG tools return full results, so work on one graph at a time and ask for specific attributes and point ranges. Turning on data inspection for a node takes effect only after the graph runs again.
+
 ### Then discover tools, and dispatch them through `call_tool`
 
 Tool search is on by default, so `tools/list` holds only four meta-tools: `list_toolsets`, `describe_toolsets`, `describe_tools`, and `call_tool`. Toolset tools are **not in `tools/list`**; they are dispatched server-side through `call_tool`. This keeps your context small and the prompt cache warm.
@@ -37,9 +39,11 @@ Tool search is on by default, so `tools/list` holds only four meta-tools: `list_
 1. `list_toolsets` returns every toolset with its description. Toolset names are `Module.Class` (`EditorToolset.ActorToolset`, `BlueprintToolsets.BlueprintToolset`) or a dotted Python path (`editor_toolset.toolsets.python_scripting.PythonScriptingTools`).
 2. `describe_toolsets` takes a list of toolset names and returns each one's tool names and descriptions. Ask for several at once. Pass `include_schemas` only when you need every schema.
 3. `describe_tools` takes a list of full tool names (`EditorToolset.ActorToolset.<Tool>`) and returns their input and output schemas. Read the schema before the first call to a tool.
-4. Call `call_tool` with `toolset_name` set to the toolset, `tool_name` set to the bare tool name, and an `arguments` object that matches the schema. Parameter names are case-sensitive and usually camelCase (`assetPath`, `bForceRediscover`). The result comes back on the same turn.
+4. Call `call_tool` with `toolset_name` set to the full toolset name, `tool_name` set to the bare tool name, and an `arguments` object that matches the schema. Parameter names are case-sensitive and usually camelCase (`assetPath`, `bForceRediscover`). The result comes back on the same turn.
 
-Omitting `toolset_name` is only for tools registered directly on the server, and is rejected for `call_tool` itself.
+Always pass `toolset_name`, spelled in full. A dotted `tool_name` with no `toolset_name` (`EditorToolset.EditorAppToolset.StartPIE`) and a short toolset name (`PythonScriptingTools`) both fail with `not found`. Omitting `toolset_name` is only for tools registered directly on the server, and is rejected for `call_tool` itself.
+
+Send every parameter the schema lists under `required`, even ones whose description says they are optional. A missing one fails with `is required by the function input schema` or `needs a default value`. For an object reference you don't mean to set, pass `null`, not `{"refPath": ""}` (which fails with `None is not valid value`); for example `"world": null` resolves to the best play world. For an unused string, pass `""`. If the tool still rejects `null`, it needs a real value.
 
 Missing tools do not prove that the editor is stopped. Check the configured `unreal-mcp` or `unreal-mcp-proxy` connection and follow `references/operations.md`. For first-time configuration, follow `references/setup.md`.
 
@@ -59,6 +63,7 @@ Also:
 - **Control concurrent calls.** MCP accepts concurrent requests and synchronizes dispatch, but request order does not guarantee completion order. Serialize dependent calls. Several agents can share one editor; their conflicting changes can collide.
 - **Always check the result.** Many tools return a status that flips between success and failure with no error on the wire. Treat anything that isn't an explicit success as a stop.
 - **Mind PIE.** Editor-only tools behave differently while Play-in-Editor runs. Check `EditorToolset.EditorAppToolset.IsPIERunning` when a result looks wrong.
+- **Keep calls short.** The client gives up on a call after about two minutes (`The operation timed out`), while the editor may still be working. Split long work: run automation tests a few at a time, and scan or edit assets in batches. If a quick read such as `IsPIERunning` times out, the editor is blocked (a modal dialog, a load, a compile); wait instead of retrying. After any timeout, check the editor's state before retrying, because the call may have finished.
 
 ### Verify what you changed
 
@@ -72,13 +77,16 @@ Also:
 `editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` runs unsandboxed Python on the game thread with the `unreal` module loaded. Prefer a registered tool when one exists. Use Python to chain dependent tool calls in one round trip, to shrink a large result before it returns, or to reach an `unreal` API no tool exposes.
 
 - Call `editor_toolset.toolsets.python_scripting.PythonScriptingTools.read_me` once per conversation before the first script.
-- Look up APIs and tools with `editor_toolset.toolsets.python_scripting.PythonScriptingTools.search_symbols` and `editor_toolset.toolsets.python_scripting.PythonScriptingTools.get_symbol` instead of writing calls from memory.
-- Inside a script, `await call_tool(name, **arguments)` calls any registered tool by its full name.
-- The script's last expression is the result. `print` goes to the Output Log under `LogPython`.
+- `script` is a code block object, not a string: `"arguments": {"script": {"content": "import unreal\n..."}}`. A bare string fails with `Unable to import JSON string into CodeBlock property script`.
+- Put every import at the top level of the script. Imports inside a function or block, and `from x import *`, are rejected before the script runs.
+- Look up APIs before using them: `search_symbols` takes a regex `pattern` (not `query`), and `get_symbol` returns one symbol's signature. Guessed member names are the most common script failure. For example, `unreal.Quat` has `vector_forward()` and `inversed()`, not `get_forward_vector()` or `inverse()`. When unsure, return `dir(obj)` first.
+- Inside a script, `await call_tool('Toolset.Tool', **arguments)` calls any registered tool by its full name. The keyword arguments are the tool's own parameters, not `toolset_name` or `arguments`.
+- The script's last expression is the result. `print` goes to the Output Log under `LogPython`, not the result.
+- Batch many dependent edits into one script rather than many tool calls, but keep each call short (see **Keep calls short**).
 
 ### Blueprint graphs
 
-For plain Blueprints, prefer the Graph DSL (`BlueprintToolsets.BlueprintDslToolset`) to adding nodes and pins one call at a time. Read its `Docs` once, `Read` the scope to get a revision, then `Edit` or `Write`. Each write is one transaction, and a failure leaves the asset unchanged. Widget, Editor Utility Widget, Anim, and level-script Blueprints use `editor_toolset.toolsets.blueprint.BlueprintDslTools` instead.
+For Blueprints, prefer the Graph DSL (`BlueprintToolsets.BlueprintDslToolset`) to adding nodes and pins one call at a time. Read its `Docs` once, `Read` the scope to get a revision, then `Edit` or `Write`. Each write is one transaction, and a failure leaves the asset unchanged. It also covers widget and level-script Blueprints; a level script's path is `<MapPath>.<MapName>:PersistentLevel.<MapName>`. Animation Blueprints (AnimGraphs, state machines, transition rules) use `AnimBlueprintToolset.AnimBlueprintDslToolset`.
 
 ## Examples
 
@@ -97,13 +105,25 @@ Set a property on one actor. Find the actor with `EditorToolset.LevelToolset.Fin
 
 That is `EditorToolset.ObjectToolset.SetProperties(instance, values)`, a write tool: serialize it per asset and save afterwards.
 
+A Blueprint's component defaults live on templates, and the path depends on where the component comes from:
+
+- C++ components (inherited, from `CreateDefaultSubobject`): `<Package>.Default__<BP>_C:<SubobjectName>`. The subobject name often differs from the property name (`CharacterMovement` is `CharMoveComp`, `CapsuleComponent` is `CollisionCylinder`), so get the exact path by reading the property on the CDO: `GetProperties` on `<Package>.Default__<BP>_C` with `["CharacterMovement"]` returns its `refPath`.
+- Components added in the Blueprint: `<Package>.<BP>_C:<VariableName>_GEN_VARIABLE`, for example `/Game/Items/BP_Pickup.BP_Pickup_C:Mesh_GEN_VARIABLE`. The CDO path fails for these.
+
 ## Troubleshooting
 
 | Error | Cause | Solution |
 |---|---|---|
 | `Unknown tool: describe_toolset` | Tool name from Unreal Engine 5.8 | Use `describe_toolsets` or `describe_tools`. |
 | `Toolset '...' not found` | Short toolset name such as `AgentSkillToolset` | Use the full `Module.Class` name from `list_toolsets`. |
-| `Invalid arguments` / unexpected property | Parameter name guessed or wrong case | Read the schema with `describe_tools` and match it exactly. |
+| `Tool '...' not found` | Dotted `tool_name` sent without `toolset_name` | Split it: full `toolset_name`, bare `tool_name`. |
+| `Invalid arguments` / `unrecognized parameter(s)` | Parameter name guessed or wrong case | Read the schema with `describe_tools` and match it exactly. The error lists the valid names. |
+| `is required by the function input schema` / `needs a default value` | A listed parameter was left out | Send it; use `null` for object references and `""` for strings you don't need. |
+| `Unable to import JSON string into CodeBlock property script` | `execute_python` got a string | Send `{"script": {"content": "..."}}`. |
+| `imports must be at the top level of the script` | Import inside a function or block | Move it to the top of the script. |
+| `AttributeError` in a script | Guessed `unreal` API member | Check it with `get_symbol` or `dir()`, then retry. |
+| `The operation timed out` | Long work (test batch, Live Coding compile) ran past the client's ~2-minute limit, or the editor is blocked | Check what finished. Split long work; for a blocked editor, wait. |
+| `is not valid Object for property 'Instance'` on a Blueprint component | Wrong template path: property name used instead of subobject name, or CDO path used for a Blueprint-added component | Read the component property on the CDO for its `refPath`, or use `<BP>_C:<Var>_GEN_VARIABLE`. See **Examples**. |
 | `Not run: the Unreal Editor is running a slow task` | Editor busy compiling, loading, or showing a dialog | Wait for it to finish, then retry once. |
 | No Unreal tools, or calls time out | Server stopped, wrong port, or stale proxy catalog | Follow `references/operations.md`. |
 

@@ -157,6 +157,7 @@ Both tools change project content. Call them only after the user asks for or app
 | `GetSkills` returns old text for a Markdown skill | Another `SKILL.md` resolves to the same key, or you edited a copy outside the scanned roots | Markdown skills are re-read on every call; check the key from `ListSkills` and the file path in the returned instructions. |
 | A Python skill doesn't appear or keeps old text | The package wasn't reloaded, or the module isn't imported from `skills/__init__.py` | Run `reload_remote.py`, then check the import chain from `init_unreal.py`. |
 | `CreateSkill` or `UpdateSkill` rejects arguments | PascalCase or missing fields | Use `folderPath`, `assetName`, `skillPath`, `description` and `details.instructions`, as `describe_tools` shows. |
+| A skill is missing from `ListSkills` and `GetSkills` | Its path matches `AgentSkillBlockedNames`, or `AgentSkillAllowedNames` is set and doesn't match it (Editor Preferences > Plugins > Toolset Registry) | Adjust the pattern lists. Block wins over allow. |
 | The editor agent ignores the skill | The description doesn't say when it applies | Rewrite the description as a trigger: what the user asks for, then when not to use it. |
 
 ## Limitations

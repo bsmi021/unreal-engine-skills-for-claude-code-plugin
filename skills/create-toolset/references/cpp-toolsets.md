@@ -7,7 +7,9 @@ Read this before writing a C++ toolset. It covers structure, exposing an existin
 - Derive from `UToolsetDefinition` (from `ToolsetRegistry/ToolsetDefinition.h`). To expose an existing `UBlueprintFunctionLibrary` or subsystem instead, add `IToolsetProvider` (from `ToolsetCore/ToolsetProvider.h`) to its base list; see **Exposing an existing function library** below.
 - One toolset class per `.h` / `.cpp` file.
 - All AI-callable tools are **static methods** marked with `UFUNCTION(meta = (AICallable, AIAccessMode = "Read"))` (or `"Write"`, `"Execute"`). The function's doc comment becomes the AI-visible tool description. Write it clearly.
-- Private helpers are static methods without `UFUNCTION(meta = (AICallable))`. Simply omit the macro and they won't be exposed.
+- Private helpers are static methods without `UFUNCTION(meta = (AICallable))`. Simply omit the macro and they won't be exposed. Mark a `UFUNCTION` with `meta = (AIIgnore)` to exclude it and silence validation.
+- Use `AIRuntimeCallable` instead of `AICallable` for a tool that must also work in cooked builds; it implies `AICallable`, and only these tools reach the runtime manifest.
+- Adding or renaming a `UFUNCTION` needs a full editor restart; Live Coding only picks up changes to existing function bodies. Ask the user before restarting the editor.
 ```cpp
 /**
  * Snapshot of a MyThing's current state, returned by GetThingInfo.

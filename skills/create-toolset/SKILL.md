@@ -105,7 +105,7 @@ Tests are how you verify the toolset actually works and catch regressions when t
 
 ### Live Editor (preferred)
 
-Running tests against a live editor instance using `unreal-mcp` is the fastest way to iterate. Changes can be compiled or hot-reloaded without restarting, and results come back immediately. This flow works for both C++ and Python tests.
+Running tests against a live editor instance using `unreal-mcp` is the fastest way to iterate. Changes to existing code compile with Live Coding or hot-reload without restarting, and results come back immediately; a new C++ `UFUNCTION` still needs an editor restart. This flow works for both C++ and Python tests.
 
 Run tests via MCP:
 
@@ -133,6 +133,7 @@ Replace `AIAssistant.Toolsets.MyToolset` with the test filter matching your tool
 | Error | Cause | Solution |
 |---|---|---|
 | A tool is missing from `describe_toolsets` | Class not registered, or the function lacks `AICallable` | Register the class and mark the function; run `ModelContextProtocol.RefreshTools`. |
+| A new C++ tool is missing after a Live Coding compile | Live Coding doesn't register new `UFUNCTION`s | Restart the editor (ask first). |
 | A test expects an error that never arrives | The tool was called directly, outside a script frame | Wrap the call in `FToolCallExceptionHandler::CaptureErrorsIn`; see `references/cpp-toolsets.md`. |
 | A tool shows as `execute` when it only reads | No access mode declared | Add `AIAccessMode` in C++ or `mode=` in Python. |
 | A Python edit doesn't take effect | Package not reloaded | Run `reload_remote.py` for the plugin, then rediscover tests. |

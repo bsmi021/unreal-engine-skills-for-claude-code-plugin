@@ -113,3 +113,5 @@ Before re-running tests after editing, reload the plugin's package. The editor w
 python Engine/Plugins/Experimental/ToolsetRegistry/Content/Python/toolset_registry/tests/reload_remote.py your_plugin
 ```
 
+After adding or renaming a tool, also run `ModelContextProtocol.RefreshTools` (through `ConsoleToolset.ConsoleToolset.RunConsoleCommand`) so the MCP catalog picks it up; the client may need to reconnect.
+
